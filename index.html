@@ -1,0 +1,332 @@
+<!--
+Archivo: voice_food_order_app (contiene index.html y server.js como referencia)
+INSTRUCCIONES IMPORTANTES DE SEGURIDAD:
+- NO pegues tu API key en este archivo ni en mensajes de chat. Nunca compartas claves privadas públicamente.
+- Guarda tu clave en una variable de entorno llamada OPENAI_API_KEY y ejecútala en el servidor local.
+
+Resumen: Esta mini-aplicación permite al usuario dictar por voz una orden de comida. El frontend usa la API Web Speech (SpeechRecognition) para convertir voz->texto en el navegador (opcional). El texto reconocido se envía a un endpoint /interpret del servidor. El servidor envía el texto a la API de OpenAI (Chat Completions) para interpretar la orden y devolver una lista normalizada de items y cantidades. El frontend muestra imágenes, precios y total, y lee el resumen con SpeechSynthesis.
+
+Estructura (sólo para copiar/pegar):
+- index.html  (archivo HTML + JS)
+- server.js   (servidor Node/Express que hace la llamada a OpenAI)
+- poner imágenes en /public/images/ o usar URLs remotas.
+
+EJECUCIÓN:
+1) Crear carpeta, copiar index.html y server.js.
+2) npm init -y && npm i express node-fetch
+3) export OPENAI_API_KEY="tu_clave_aqui"   (Linux/Mac) o setx OPENAI_API_KEY "tu_clave" (Windows - PowerShell/Env vars)
+4) node server.js
+5) Abrir http://localhost:3000
+
+NOTA: Este es un ejemplo didáctico. Ajusta modelos y endpoints si usas otro producto.
+-->
+
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Orden por voz - Demo</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; padding: 20px; max-width: 900px; margin: auto; }
+    header { display:flex; align-items:center; gap:16px; }
+    .menu { display:flex; gap:12px; flex-wrap:wrap; margin: 16px 0; }
+    .card { border:1px solid #ddd; padding:8px; width:160px; border-radius:8px; text-align:center; }
+    .card img{ width:120px; height:90px; object-fit:cover; border-radius:6px; }
+    .controls { margin:16px 0; }
+    .order { margin-top:20px; }
+    table { width:100%; border-collapse:collapse; }
+    td,th { padding:8px; border-bottom:1px solid #eee; }
+    .muted { color:#666; font-size:0.9rem }
+    button { padding:8px 12px; border-radius:8px; cursor:pointer }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Orden por voz — Demo</h1>
+    <div class="muted">Di: "Quiero 2 hamburguesas y 1 gaseosa"</div>
+  </header>
+
+  <section>
+    <h2>Menú</h2>
+    <div class="menu" id="menu">
+      <!-- Se genera desde JS con la lista predefinida -->
+    </div>
+  </section>
+
+  <section class="controls">
+    <button id="startBtn">🎤 Empezar a grabar</button>
+    <button id="stopBtn" disabled>⏹️ Detener</button>
+    <span id="status" class="muted">Estado: inactivo</span>
+    <div>
+      <strong>Texto reconocido:</strong>
+      <div id="transcript" class="muted">(aún no hay texto)</div>
+    </div>
+  </section>
+
+  <section class="order">
+    <h2>Resumen de la orden</h2>
+    <div id="orderContainer">Aún no hay orden.</div>
+  </section>  <!-- ...existing code... -->
+  <section class="shipping">
+    <h2>Datos de envío y pago</h2>
+    <form id="shippingForm">
+      <div>
+        <label>Nombre: <input type="text" id="nombre" required readonly /></label>
+      </div>
+      <div>
+        <label>Dirección: <input type="text" id="direccion" required readonly /></label>
+      </div>
+      <div>
+        <label>Método de pago:
+          <select id="pago" required disabled>
+            <option value="">Seleccione</option>
+            <option value="efectivo">Efectivo</option>
+            <option value="tarjeta">Tarjeta</option>
+            <option value="nequi">Nequi</option>
+          </select>
+        </label>
+      </div>
+    </form>
+  </section>
+  
+  
+  
+  <script>
+
+ async function pedirDatosEnvio() {
+  // Pedir nombre
+  await new Promise(r => setTimeout(r, 700));
+  await speakAsync('Ahora vamos con tus datos de envío. Por favor, di tu nombre completo después del beep.');
+  await new Promise(r => setTimeout(r, 500));
+  await new Promise(resolve => {
+    voiceFillInput('nombre', 'Di tu nombre', null, resolve);
+  });
+
+  // Pedir dirección
+  await new Promise(r => setTimeout(r, 700));
+  await speakAsync('Ahora di tu dirección de entrega.');
+  await new Promise(r => setTimeout(r, 500));
+  await new Promise(resolve => {
+    voiceFillInput('direccion', 'Di tu dirección', null, resolve);
+  });
+
+  // Pedir método de pago
+  await new Promise(r => setTimeout(r, 700));
+  await speakAsync('Por último, di el método de pago: efectivo, tarjeta o nequi.');
+  await new Promise(r => setTimeout(r, 500));
+  await new Promise(resolve => {
+    voiceFillInput('pago', 'Di el método de pago', ['efectivo','tarjeta','nequi'], resolve);
+  });
+
+  await speakAsync('¡Gracias! Tus datos han sido registrados.');
+
+  // Obtener los datos de la orden y del formulario
+  const nombre = document.getElementById('nombre').value;
+  const direccion = document.getElementById('direccion').value;
+  const pago = document.getElementById('pago').value;
+
+  if (window.ultimaOrden) {
+    const { items, total } = window.ultimaOrden;
+    fetch('/pedido', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items, total, nombre, direccion, pago })
+    })
+    .then(res => res.json())
+    .then(data => {
+      speakAsync('¡Pedido enviado! ' + (data.mensaje || 'Gracias por tu compra.'));
+      statusEl.textContent = 'Pedido enviado correctamente.';
+    })
+    .catch(err => {
+      speakAsync('Hubo un error al enviar el pedido.');
+      statusEl.textContent = 'Error al enviar el pedido.';
+    });
+  }
+}
+
+function voiceFillInput(inputId, promptText, options, callback) {
+  if (!supportsSpeechRecognition()) {
+    if (callback) callback();
+    return;
+  }
+  statusEl.textContent = promptText;
+
+  // Crea un nuevo objeto SpeechRecognition para cada dato
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const recog = new SR();
+  recog.lang = 'es-CO';
+  recog.interimResults = false;
+  recog.maxAlternatives = 1;
+
+  recog.onstart = () => { statusEl.textContent = promptText; };
+  recog.onresult = (ev) => {
+    let val = ev.results[0][0].transcript.trim();
+    if (options) {
+      val = options.find(opt => val.toLowerCase().includes(opt)) || val;
+      document.getElementById(inputId).value = val;
+      if (inputId === "pago") document.getElementById(inputId).value = val.toLowerCase();
+    } else {
+      document.getElementById(inputId).value = val;
+    }
+    statusEl.textContent = 'Estado: listo';
+    recog.onresult = null;
+    recog.stop();
+    if (callback) callback();
+  };
+  recog.onerror = (ev) => {
+    statusEl.textContent = 'Error: ' + ev.error;
+    recog.onresult = null;
+    recog.stop();
+    if (callback) callback();
+  };
+
+  recog.start();
+}
+
+
+// ====== Lista de productos (predefinida) ======
+const MENU = [
+  { id: 'hamburguesa', name: 'Hamburguesa', price: 18000, img: 'https://images.unsplash.com/photo-1586190848861-99aa4a171e90?q=80&w=880&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D' },
+  { id: 'pizza', name: 'Pizza 8 porciones', price: 38000, img: 'https://images.unsplash.com/photo-1534308983496-4fabb1a015ee?q=80&w=1476&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D' },
+  { id: 'gaseosa', name: 'Gaseosa 500ml', price: 6000, img: 'https://images.unsplash.com/photo-1624552184280-9e9631bbeee9?q=80&w=687&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D' },
+  { id: 'papas', name: 'Papas fritas', price: 8000, img: 'https://plus.unsplash.com/premium_photo-1672774750509-bc9ff226f3e8?q=80&w=687&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D' },
+  { id: 'ensalada', name: 'Ensalada', price: 12000, img: 'https://images.unsplash.com/photo-1607532941433-304659e8198a?q=80&w=1078&auto=format&fit=crop&ixlib=rb-4.1.0&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D' }
+];
+
+// Render del menú
+const menuEl = document.getElementById('menu');
+MENU.forEach(item => {
+  const c = document.createElement('div'); c.className = 'card';
+  c.innerHTML = `<img src="${item.img}" alt="${item.name}" /><div><strong>${item.name}</strong></div><div class='muted'>${item.price.toLocaleString('es-CO')} COP</div>`;
+  menuEl.appendChild(c);
+});
+
+// ====== Speech Recognition (Web Speech API) ======
+let recognition;
+let listening = false;
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const statusEl = document.getElementById('status');
+const transcriptEl = document.getElementById('transcript');
+
+function supportsSpeechRecognition(){
+  return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+
+if (!supportsSpeechRecognition()){
+  statusEl.textContent = 'Estado: tu navegador no soporta Web Speech API. Usa Chrome/Edge para la demo.';
+  startBtn.disabled = true;
+} else {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  recognition = new SR();
+  recognition.lang = 'es-CO';
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+
+  recognition.onstart = () => { listening = true; statusEl.textContent = 'Estado: escuchando...'; startBtn.disabled = true; stopBtn.disabled = false; };
+  recognition.onend = () => { listening = false; statusEl.textContent = 'Estado: detenido'; startBtn.disabled = false; stopBtn.disabled = true; };
+  recognition.onerror = (ev) => { statusEl.textContent = 'Error: ' + ev.error; };
+  recognition.onresult = (ev) => {
+    const text = ev.results[0][0].transcript;
+    transcriptEl.textContent = text;
+    // Enviar al servidor para interpretar
+    interpretText(text);
+  };
+}
+
+startBtn.addEventListener('click', ()=>{ if (recognition) recognition.start(); });
+stopBtn.addEventListener('click', ()=>{ if (recognition && listening) recognition.stop(); });
+
+// ====== Enviar texto al servidor para interpretarlo usando la API de OpenAI ======
+async function interpretText(text){
+  statusEl.textContent = 'Estado: interpretando...';
+  try{
+    const res = await fetch('/interpret', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    });
+    const data = await res.json();
+    if (data.error) {
+      statusEl.textContent = 'Error: ' + data.error;
+      alert('Error: ' + (data.details || data.error));
+      return;
+    }
+    window.ultimaOrden = data;
+    statusEl.textContent = 'Estado: listo';
+    showOrderResult(data);
+
+    await speakSummaryAsync(data);
+    pedirDatosEnvio();
+  } catch(err){
+    statusEl.textContent = 'Error al interpretar la orden.';
+    alert('Error al interpretar la orden: ' + err.message);
+    console.error(err);
+  }
+}
+
+// Nueva función: versión async de speakSummary
+function speakSummaryAsync(response){
+  return new Promise(resolve => {
+    if(!('speechSynthesis' in window)) return resolve();
+    const synth = window.speechSynthesis;
+    const itemsText = response.items.map(it => `${it.qty} ${it.name}`).join(', ');
+    const total = response.items.reduce((acc,it)=>{
+      const menuItem = MENU.find(m=> m.id === it.id || m.name.toLowerCase().includes(it.name?.toLowerCase?.()||''));
+      const price = menuItem ? menuItem.price : (it.price || 0);
+      return acc + price*(it.qty||1);
+    },0);
+    const text = `Has pedido ${itemsText}. El total es ${total} pesos colombianos.`;
+    const ut = new SpeechSynthesisUtterance(text);
+    ut.lang = 'es-CO';
+    ut.onend = resolve;
+    synth.cancel();
+    synth.speak(ut);
+  });
+}
+
+// ====== Para facilitar pruebas: botones alternativos para enviar texto manualmente ======
+    // Botón de prueba rápido (puedes quitarlo en producción)
+    const quickTest = document.createElement('div'); quickTest.style.marginTop='12px';
+    quickTest.innerHTML = `<input id='quickInput' placeholder='Ej: Quiero 2 hamburguesas y 1 gaseosa' style='width:70%'/><button id='quickSend'>Enviar</button>`;
+    document.querySelector('.controls').appendChild(quickTest);
+    document.getElementById('quickSend').addEventListener('click', ()=>{
+      const t = document.getElementById('quickInput').value; if(t) { transcriptEl.textContent = t; interpretText(t); }
+    });
+
+    function speakAsync(text) {
+  return new Promise(resolve => {
+    if (!('speechSynthesis' in window)) return resolve();
+    const ut = new SpeechSynthesisUtterance(text);
+    ut.lang = 'es-CO';
+    ut.onend = resolve;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(ut);
+  });
+}
+
+function showOrderResult(data) {
+  const orderContainer = document.getElementById('orderContainer');
+  if (!data.items || !data.items.length) {
+    orderContainer.innerHTML = `<div>No se reconocieron productos.</div>`;
+    return;
+  }
+  let html = `<table><thead><tr><th>Producto</th><th>Cantidad</th><th>Precio</th></tr></thead><tbody>`;
+  let total = 0;
+  data.items.forEach(item => {
+    const menuItem = MENU.find(m => m.id === item.id);
+    const price = menuItem ? menuItem.price : 0;
+    total += price * (item.qty || 1);
+    html += `<tr>
+      <td>${item.name}</td>
+      <td>${item.qty}</td>
+      <td>${(price * (item.qty || 1)).toLocaleString('es-CO')} COP</td>
+    </tr>`;
+  });
+  html += `</tbody></table>`;
+  html += `<div><strong>Total:</strong> ${total.toLocaleString('es-CO')} COP</div>`;
+  if (data.notes) html += `<div class="muted">Notas: ${data.notes}</div>`;
+  orderContainer.innerHTML = html;
+}
+  </script>
